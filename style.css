@@ -39,3 +39,16 @@
 #demo-capacity-wrap p{margin-bottom:0}.input-panel .section-heading{flex-wrap:wrap}.building-facts dd{overflow-wrap:anywhere}
 @media(max-width:900px){.map-layout{grid-template-columns:1fr}#campus-map{height:330px}}
 @media(max-width:500px){#campus-map{height:280px}.map-section .section-heading{flex-wrap:wrap}.building-preview{padding:15px}}
+#campus-map{height:460px;cursor:crosshair}
+.place-search{display:flex;gap:8px;margin-bottom:10px}
+.place-search input{flex:1;min-width:0;border:1px solid #d8e4e9;background:#fbfdfe;border-radius:8px;min-height:40px;padding:8px 12px;color:var(--ink)}
+.search-results{list-style:none;margin:0 0 10px;padding:0;border:1px solid var(--line);border-radius:8px;background:white;overflow:hidden}
+.search-results button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:white;padding:8px 12px;font-size:12px}
+.search-results li:last-child button{border-bottom:0}
+.search-results button:hover{background:#f3fafb}
+.search-results small{display:block;color:var(--muted)}
+.playbook{margin-top:16px;border:1px solid #a6d5d5;border-radius:12px;background:#f7fcfb;padding:16px 18px}
+.playbook h3{margin:0 0 8px;font-size:15px;color:#176772}
+.playbook ol{margin:0;padding-left:18px}
+.playbook li{font-size:12px;margin:6px 0}
+.playbook li+li{margin-top:8px}
