@@ -7,6 +7,7 @@
   <title>건물 저수조 단수 절수 추천</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="script.js?v=effective-volume" defer></script>
 </head>
 <body>
@@ -103,6 +104,9 @@
           <p class="tank-caption">물탱크는 저수조 유효용량이 찬 단수 계획입니다.<br>계획 수량 = 선택한 건물의 저수조 유효용량</p>
           <div class="time-main"><span>현재 유지 가능 시간</span><div><strong id="current-hours">—</strong><span>시간</span></div><p>현재 시간당 사용량 <b id="hourly">—</b></p></div>
           <div class="metrics"><div><span>목표 유지시간</span><strong id="target-hours">—</strong></div><div><span id="gap-label">부족 시간</span><strong id="gap-hours">—</strong></div></div>
+          <div class="chart-container" style="position: relative; margin-top: 24px; height: 260px;">
+            <canvas id="waterLevelChart"></canvas>
+          </div>
           <div id="current-alert" class="alert"></div>
         </div>
         <div class="usage-section"><h3>용도별 하루 물 사용량</h3><p id="usage-basis" class="small muted"></p><div id="usage-list"></div></div>
