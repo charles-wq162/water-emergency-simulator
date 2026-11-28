@@ -755,13 +755,12 @@ function actionLabel(key, reduction) {
   return `${reduction}% 감축`;
 }
 
-function renderOutagePlan(input, evaluations) {
-  const recommendation = evaluations.filter((item) => item.meetsTarget)
-    .sort((a, b) => a.score - b.score || a.duration - b.duration)[0] || null;
+function renderOutagePlan(input, evaluations, recommendation) {
+  // 카드에서 선택한 대응안을 그대로 사용합니다. 여기서 최소 제한안을 다시 고르지 않습니다.
   const longest = evaluations.reduce((best, item) => (item.duration > best.duration ? item : best));
   const drinking = input.people * 3 * (input.target / 24);
   const lines = [
-    `${input.name} (${input.use}) ${number(input.people, 0)}명 기준입니다. 남은 물 ${number(input.storage)}L로 목표 ${hours(input.target)}시간을 맞춥니다.`,
+    `${input.name} (${input.use}) ${number(input.people, 0)}명 기준입니다. 남은 물 ${number(input.storage)}L로 목표는 ${hours(input.target)}시간입니다.`,
     `음용수는 1인 3L/일로 따로 확보하세요. 목표 시간 동안 약 ${number(drinking)}L가 필요합니다.`,
     "화장실은 모든 대응안에서 정상 유지합니다. 누수와 변기 물탱크부터 확인하세요."
   ];
@@ -771,12 +770,12 @@ function renderOutagePlan(input, evaluations) {
     lines.push(`샤워 40% 감축, 세탁·청소 중단, 조경 중단을 해도 ${hours(longest.duration)}시간입니다. 외부에서 약 ${number(refill)}L를 보충하거나 목표시간을 줄이세요.`);
     lines.push("즉시 공지: 세탁기와 조경 급수를 끄고, 샤워 시간을 줄이며, 청소는 마른걸레로 바꿉니다.");
   } else if (recommendation.score === 0) {
-    lines.push("추가 생활 제한 없이 목표시간을 넘깁니다. 수위만 주기적으로 확인하고, 새는 곳만 막으면 됩니다.");
+    lines.push("선택한 대응안은 추가 생활 제한 없이 목표시간을 충족합니다. 수위만 주기적으로 확인하고, 새는 곳만 막으면 됩니다.");
   } else {
     const actions = input.usages
       .filter((usage) => recommendation.plan[usage.key] > 0)
       .map((usage) => `${usage.name} ${actionLabel(usage.key, recommendation.plan[usage.key])}`);
-    lines.push(`목표를 맞추는 최소 제한: ${actions.join(", ")}. 적용 후 약 ${hours(recommendation.duration)}시간 유지됩니다.`);
+    lines.push(`선택한 대응안: ${actions.join(", ")}. 적용 후 약 ${hours(recommendation.duration)}시간 유지됩니다.`);
     lines.push(`공지 예: ${input.name} 단수 대응으로 ${actions.join(", ")}를 적용합니다. 화장실은 계속 이용할 수 있습니다.`);
   }
   $("outage-plan").innerHTML = `<section class="playbook"><h3>단수 시 대응</h3><ol>${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ol></section>`;
@@ -788,7 +787,7 @@ function updateRecommendation(evaluations, input) {
   $("total-count").textContent = evaluations.length;
   $("feasible-count").textContent = evaluations.filter((item) => item.meetsTarget).length;
   $("apply-recommendation").disabled = !currentRecommendation;
-  renderOutagePlan(input, evaluations);
+  renderOutagePlan(input, evaluations, currentRecommendation);
 
   if (!alternatives.length) {
     const bestDuration = Math.max(...evaluations.map((item) => item.duration));
@@ -822,7 +821,7 @@ function updateRecommendation(evaluations, input) {
       });
       updateCombinationTable(evaluations, input);
       updateWaterLevelChart(input, currentRecommendation);
-      renderOutagePlan(input, evaluations);
+      renderOutagePlan(input, evaluations, currentRecommendation);
     });
   });
 }
