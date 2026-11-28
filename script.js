@@ -647,6 +647,47 @@ function selectOptimalPlan(evaluations) {
     .sort((a, b) => a.score - b.score || a.duration - b.duration)[0] || null;
 }
 
+function selectAlternativePlans(evaluations) {
+  const feasible = evaluations.filter((item) => item.meetsTarget);
+  if (!feasible.length) return [];
+
+  const unique = new Map();
+  const signature = (item) => ["shower", "laundry", "cleaning", "landscaping"]
+    .map((key) => item.plan[key]).join("|");
+  feasible.forEach((item) => unique.set(signature(item), item));
+  const candidates = [...unique.values()];
+
+  const leastRestriction = [...candidates].sort((a, b) =>
+    a.score - b.score || a.duration - b.duration
+  )[0];
+
+  const mostSaving = [...candidates].sort((a, b) =>
+    b.saved - a.saved || b.duration - a.duration || a.score - b.score
+  )[0];
+
+  const minScore = Math.min(...candidates.map((item) => item.score));
+  const maxScore = Math.max(...candidates.map((item) => item.score));
+  const minDuration = Math.min(...candidates.map((item) => item.duration));
+  const maxDuration = Math.max(...candidates.map((item) => item.duration));
+  const normalize = (value, min, max) => max === min ? 0 : (value - min) / (max - min);
+
+  const balanced = [...candidates].sort((a, b) => {
+    const aTradeoff = normalize(a.score, minScore, maxScore) -
+      normalize(a.duration, minDuration, maxDuration);
+    const bTradeoff = normalize(b.score, minScore, maxScore) -
+      normalize(b.duration, minDuration, maxDuration);
+    return aTradeoff - bTradeoff || a.score - b.score;
+  })[0];
+
+  const selected = [];
+  [leastRestriction, mostSaving, balanced].forEach((item) => {
+    if (item && !selected.some((existing) => signature(existing) === signature(item))) {
+      selected.push(item);
+    }
+  });
+  return selected;
+}
+
 function readInputs() {
   const state = getBuildingState();
   if (!state.valid) {
@@ -742,19 +783,48 @@ function renderOutagePlan(input, evaluations) {
 }
 
 function updateRecommendation(evaluations, input) {
-  currentRecommendation = selectOptimalPlan(evaluations);
+  const alternatives = selectAlternativePlans(evaluations);
+  currentRecommendation = alternatives[0] || null;
   $("total-count").textContent = evaluations.length;
   $("feasible-count").textContent = evaluations.filter((item) => item.meetsTarget).length;
   $("apply-recommendation").disabled = !currentRecommendation;
   renderOutagePlan(input, evaluations);
-  if (!currentRecommendation) {
+
+  if (!alternatives.length) {
     const bestDuration = Math.max(...evaluations.map((item) => item.duration));
-    $("recommendation").innerHTML = `<div class="recommendation-card unavailable"><h3>목표를 충족하는 조합이 없습니다</h3><p>허용된 최대 절수를 적용해도 <strong>${hours(bestDuration)}시간</strong> 유지할 수 있습니다.</p><p class="small">목표까지 ${hours(input.target - bestDuration)}시간 부족합니다. 추가 급수를 확보하거나 목표시간을 조정하세요.</p></div>`;
+    const shortageHours = Math.max(0, input.target - bestDuration);
+    $("recommendation").innerHTML = `<div class="recommendation-card unavailable"><h3>목표를 충족하는 조합이 없습니다</h3><p>허용된 최대 절수를 적용해도 <strong>${hours(bestDuration)}시간</strong> 유지할 수 있습니다.</p><p class="small">목표까지 ${hours(shortageHours)}시간 부족합니다. 추가 급수를 확보하거나 목표시간을 조정하세요.</p></div>`;
     return;
   }
-  const result = currentRecommendation;
-  const actions = input.usages.map((usage) => `<div><dt>${usage.name}</dt><dd class="${result.plan[usage.key] === 0 ? "normal" : ""}">${actionLabel(usage.key, result.plan[usage.key])}</dd></div>`).join("");
-  $("recommendation").innerHTML = `<div class="recommendation-card"><div class="recommendation-top"><h3>추천 대응안</h3><span>✓ 최소 생활 제한</span></div><p class="recommendation-intro">${result.score === 0 ? "추가 제한 없이 목표시간을 충족합니다." : "목표시간을 충족하는 가장 낮은 제한 점수의 조합입니다."}</p><dl class="action-list">${actions}</dl><div class="recommendation-bottom"><div><span>적용 후 예상 유지시간</span><strong>${hours(result.duration)} <small>시간</small></strong></div><div class="score"><span>생활 제한 점수</span><strong>${result.score}<small>점</small></strong></div></div><p class="recommendation-stats"><b class="success-text">목표 대비 +${hours(result.duration - input.target)}시간</b><br>하루 사용량 ${number(result.dailyUsage)} L · 하루 절감량 ${number(result.saved)} L</p></div>`;
+
+  const labels = ["생활 제한 최소", "절수 효과 최대", "균형형"];
+  const descriptions = [
+    "생활 제한 점수가 가장 낮은 대안입니다.",
+    "목표를 충족하는 대안 중 물 절감량이 가장 큰 방안입니다.",
+    "생활 제한과 유지시간을 함께 고려한 대안입니다."
+  ];
+  const uniqueAlternatives = alternatives;
+  $("recommendation").innerHTML = `<div class="recommendation-alternatives"><h3>목표를 충족하는 절수 대응안</h3><p class="recommendation-intro">아래 대안 중 하나를 선택한 뒤 적용할 수 있습니다. ${uniqueAlternatives.length}개 대안이 제시됩니다.</p>${uniqueAlternatives.map((result, index) => {
+    const actions = input.usages.map((usage) => `<div><dt>${escapeHtml(usage.name)}</dt><dd class="${result.plan[usage.key] === 0 ? "normal" : ""}">${escapeHtml(actionLabel(usage.key, result.plan[usage.key]))}</dd></div>`).join("");
+    return `<article class="recommendation-card alternative-card ${index === 0 ? "chosen" : ""}" data-alternative="${index}"><div class="recommendation-top"><h4>${labels[index] || `대안 ${index + 1}`}</h4><span>${index === 0 ? "선택됨" : ""}</span></div><p class="small">${descriptions[index] || "목표시간을 충족하는 절수 대응안입니다."}</p><dl class="action-list">${actions}</dl><div class="recommendation-bottom"><div><span>예상 유지시간</span><strong>${hours(result.duration)} <small>시간</small></strong></div><div class="score"><span>생활 제한 점수</span><strong>${number(result.score, 1)}<small>점</small></strong></div></div><p class="recommendation-stats"><b class="success-text">목표 대비 +${hours(result.duration - input.target)}시간</b><br>하루 사용량 ${number(result.dailyUsage)} L · 하루 절감량 ${number(result.saved)} L</p><button type="button" class="select-alternative" data-select-alternative="${index}">${index === 0 ? "현재 선택" : "이 대안 선택"}</button></article>`;
+  }).join("")}</div>`;
+
+  $("recommendation").querySelectorAll("[data-select-alternative]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const index = Number(button.dataset.selectAlternative);
+      currentRecommendation = uniqueAlternatives[index];
+      $("recommendation").querySelectorAll(".alternative-card").forEach((card, cardIndex) => {
+        card.classList.toggle("chosen", cardIndex === index);
+        const label = card.querySelector(".recommendation-top span");
+        if (label) label.textContent = cardIndex === index ? "선택됨" : "";
+        const selectButton = card.querySelector(".select-alternative");
+        if (selectButton) selectButton.textContent = cardIndex === index ? "현재 선택" : "이 대안 선택";
+      });
+      updateCombinationTable(evaluations, input);
+      updateWaterLevelChart(input, currentRecommendation);
+      renderOutagePlan(input, evaluations);
+    });
+  });
 }
 
 function updateManualScenario() {
