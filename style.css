@@ -52,3 +52,43 @@
 .playbook ol{margin:0;padding-left:18px}
 .playbook li{font-size:12px;margin:6px 0}
 .playbook li+li{margin-top:8px}
+
+
+/* 절수 대응안 선택 UI 추가 */
+.recommendation-alternatives {
+  display: grid;
+  gap: 1rem;
+}
+.alternative-card {
+  border: 1px solid var(--border-color, #d8dee5);
+  border-radius: 14px;
+  padding: 1rem;
+}
+.alternative-card.chosen {
+  border: 2px solid var(--accent-color, #16836a);
+  box-shadow: 0 0 0 2px rgba(22, 131, 106, 0.08);
+}
+.alternative-card .recommendation-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.alternative-card h4 {
+  margin: 0;
+}
+.select-alternative {
+  margin-top: .75rem;
+  width: 100%;
+  padding: .65rem .9rem;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+.alternative-card.chosen .select-alternative {
+  background: var(--accent-color, #16836a);
+  color: white;
+  border-color: transparent;
+}
