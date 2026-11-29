@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script src="script.js?v=selected-plan-20261129" defer></script>
+  <script src="script.js?v=capacity-restored-20261129" defer></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="index.html"><span class="brand-icon">≈</span> WATERKEEP <span class="brand-sub">단수 절수 추천</span></a><span class="offline"><i></i> 선택 건물 저수조</span></header>
@@ -54,14 +54,22 @@
             <div class="input-unit"><input id="people-input" type="number" min="1" max="1000000" step="1" required><span>명</span></div>
             <p id="people-source" class="small muted"></p>
             <label for="capacity-mode">저수조 용량 설정 방식</label>
-            <select id="capacity-mode"><option value="estimate">법령·설계기준 (1일 급수량의 5/10)</option><option value="manual">직접 입력</option></select>
+            <select id="capacity-mode"><option value="estimate">시제품 추정값 (추정 하루 사용량의 50%)</option><option value="manual">직접 입력</option></select>
             <div id="manual-capacity-wrap"><label for="capacity-input">저수조 전체 용량</label><div class="input-unit"><input id="capacity-input" type="number" min="0.01" max="1000000000000" step="any" placeholder="예: 50000" required><span>L</span></div></div>
-            <p id="capacity-provenance" class="small muted">저수조는 계획 1일 급수량의 5/10입니다. 인당 사용량은 그 계획량을 인원으로 나눕니다. 공개 도면에 용량이 없으면 도면 리터를 넣지 않습니다.</p>
-            <p class="small muted">오늘 수위는 법령과 지도에 없습니다. 단수 계획은 저수조 유효용량이 차 있는 수량으로 계산합니다.</p>
+            <p id="capacity-provenance" class="small muted">추정 용량은 실제 도면이나 법정 용량이 아닙니다. 실제 자료가 있으면 직접 입력하세요.</p>
+            <label for="water-mode">저수조 수위 설정</label>
+            <select id="water-mode"><option value="full">가득 찬 상태로 시뮬레이션 · 100%</option><option value="manual">현재 수위 직접 입력</option></select>
+            <div id="level-input-wrap" hidden><label for="current-level">현재 수위</label><div class="input-unit"><input id="current-level" type="number" min="0" max="100" step="any" value="60" required disabled><span>%</span></div></div>
+            <p id="water-mode-note" class="small muted">100% 충수 가정 · 실제 측정값이 아닙니다.</p>
+            <label for="unusable-volume">사용 불가능한 잔량</label>
+            <div class="input-unit"><input id="unusable-volume" type="number" min="0" max="1000000000000" step="any" value="0" required><span>L</span></div>
+            <p class="small muted">바닥 잔류수·펌프 흡입 한계 등으로 사용할 수 없는 물의 총량입니다. 겹치는 양은 한 번만 입력하세요. 기본 0L는 미반영 가정입니다. 이미 잔량을 제외한 용량을 입력했다면 다시 빼지 마세요.</p>
+            <p class="small muted">수위 %가 부피 %와 같다고 가정합니다. 단면적이 일정하지 않은 탱크는 부피로 환산한 비율을 입력하세요. 건물을 새로 선택하면 100% 수위와 잔량 0L로 초기화됩니다.</p>
           </fieldset>
         </form>
+        <details class="building-notes"><summary>입력값 출처와 계산 근거</summary><dl id="input-provenance" class="building-facts" aria-live="polite"></dl><p class="small muted">사용자 입력은 자동 검증된 실측값이 아닙니다. 기록이나 도면과 대조해 주세요. 아래 법령 링크는 참고자료이며 이 앱의 적법성 판정 결과가 아닙니다.</p></details>
         <p id="reservoir-error" class="alert danger" role="alert" hidden></p>
-        <div class="effective-storage" aria-live="polite"><span>단수 계획 수량 · 저수조 유효용량</span><output id="effective-storage" for="capacity-input capacity-mode">—</output><p id="storage-formula">저수조 유효용량을 남은 물로 사용</p></div>
+        <div class="effective-storage" aria-live="polite"><span>계산에 사용할 물 · 사용 가능 저수량</span><output id="effective-storage" for="capacity-input capacity-mode water-mode current-level unusable-volume">—</output><p id="storage-formula">현재 담긴 물 − 사용 불가능한 잔량 (최소 0L)</p></div>
         <a class="continue-link" href="#status-title">유지시간 및 대응안 확인 ↓</a>
       </section>
 
@@ -95,17 +103,18 @@
           <label for="target">목표 유지시간</label><div class="input-unit"><input id="target" type="number" value="24" min="0.01" max="1000000" step="any" required><span>시간</span></div>
           <div id="input-error" class="alert danger" role="alert" hidden></div>
         </form>
-        <p class="small muted">하루 사용량 초기값은 인원 × 용도별 원단위입니다. 현장 계량값이 있으면 그 값으로 바꾸세요.</p>
+        <p class="small muted">하루 사용량 초기값은 인원 × 용도별 임시 원단위입니다. 현장 계량값이 있으면 그 값으로 바꾸세요.</p>
         <div class="per-person"><span>1인당 하루 사용량</span><strong id="per-person">—</strong></div>
         <p id="analysis-diagnosis-note" class="alert warning" hidden></p>
         <p id="analysis-capacity-source" class="small warning-text"></p>
         <div id="current-results" aria-live="polite">
-          <div class="tank-scene"><div class="tank-side"><span>목표시간 필요량</span><strong id="required-volume">—</strong><span id="coverage-percent">—</span></div><div class="tank" role="img" id="tank"><div class="tank-lines"></div><div class="water" id="water"></div><div class="tank-label"><span>단수 계획 수량</span><strong id="tank-volume">—</strong><span id="tank-percent">—</span></div></div></div>
-          <p class="tank-caption">물탱크는 저수조 유효용량이 찬 단수 계획입니다.<br>계획 수량 = 선택한 건물의 저수조 유효용량</p>
+          <div class="tank-scene"><div class="tank-side"><span>목표시간 필요량</span><strong id="required-volume">—</strong><span id="coverage-percent">—</span></div><div class="tank" role="img" id="tank"><div class="tank-lines"></div><div class="water" id="water"></div><div class="tank-label"><span>사용 가능 저수량</span><strong id="tank-volume">—</strong><span id="tank-percent">—</span></div></div></div>
+          <p class="tank-caption">물탱크 높이는 입력 수위, 숫자는 잔량을 제외한 사용 가능 저수량입니다.<br>그래프는 시작 사용 가능 저수량을 기준으로 한 예상 잔여율입니다.</p>
           <div class="time-main"><span>현재 유지 가능 시간</span><div><strong id="current-hours">—</strong><span>시간</span></div><p>현재 시간당 사용량 <b id="hourly">—</b></p></div>
           <div class="metrics"><div><span>목표 유지시간</span><strong id="target-hours">—</strong></div><div><span id="gap-label">부족 시간</span><strong id="gap-hours">—</strong></div></div>
           <div class="chart-container" style="position: relative; margin-top: 24px; height: 260px;">
             <canvas id="waterLevelChart"></canvas>
+            <p id="chart-unavailable" class="small muted" role="status" hidden>그래프를 불러오지 못했습니다. 유지시간 계산·추천·수동 비교는 계속 사용할 수 있습니다. 인터넷 연결을 확인한 뒤 새로고침하세요.</p>
           </div>
           <div id="current-alert" class="alert"></div>
         </div>
@@ -116,7 +125,8 @@
         <div class="section-heading"><span class="step">05</span><h2 id="recommendation-title">절수 대응안 자동추천</h2><span class="badge blue">자동 비교</span></div>
         <p id="recommendation-diagnosis-note" class="alert warning" hidden></p>
         <p id="recommendation-capacity-source" class="small warning-text"></p>
-        <div class="comparison-counts"><div><span>전체 대응 조합</span><strong id="total-count">—</strong><small>개</small></div><div><span>목표 충족 조합</span><strong id="feasible-count">—</strong><small>개</small></div></div>
+        <fieldset class="operation-options"><legend>실행 가능한 조치 · 시험 기능</legend><p class="small muted">체크한 항목만 감축 후보에 포함합니다. 현장 담당자의 판단을 입력하는 기능이며, 앱이 실행 가능성을 확인한 것은 아닙니다. 모두 체크하면 기존 추천과 같습니다.</p><label><input id="allow-shower" type="checkbox" checked> 샤워 감축 허용</label><label><input id="allow-laundry" type="checkbox" checked> 세탁 감축 허용</label><label><input id="allow-cleaning" type="checkbox" checked> 청소 감축 허용</label><label><input id="allow-landscaping" type="checkbox" checked> 조경 중단 허용</label><p class="small muted">화장실은 항상 감축하지 않습니다. 새 건물 선택·초기화 시 모두 허용으로 돌아갑니다.</p><p id="constraint-summary" class="small" aria-live="polite"></p></fieldset>
+        <div class="comparison-counts"><div><span>조건에 맞는 비교 조합</span><strong id="total-count">—</strong><small>개</small></div><div><span>목표 충족 조합</span><strong id="feasible-count">—</strong><small>개</small></div></div>
         <div id="recommendation" aria-live="polite"></div>
         <div id="outage-plan" aria-live="polite"></div>
         <p class="ranking-note">선정 기준: 생활 제한 점수 최소 → 목표 초과시간 최소</p>
@@ -125,14 +135,21 @@
             <div class="slider-heading"><label for="shower">샤워 감축률</label><output id="shower-value" for="shower">0%</output></div><input id="shower" type="range" min="0" max="40" step="10" value="0"><div class="range-labels"><span>정상 유지</span><span>40% 감축</span></div>
             <div class="manual-grid"><div><label for="laundry">세탁</label><select id="laundry"><option value="0">정상 유지</option><option value="50">50% 감축</option><option value="100">100% 감축</option></select></div><div><label for="cleaning">청소</label><select id="cleaning"><option value="0">정상 유지</option><option value="50">50% 감축</option><option value="100">100% 감축</option></select></div></div>
             <label class="toggle-row" for="landscaping"><span>조경 물 사용 <small id="landscaping-label">ON · 정상 유지</small></span><input type="checkbox" id="landscaping" role="switch" checked></label>
-            <div id="manual-result" class="manual-result" aria-live="polite"></div>
+            <p id="manual-constraint-note" class="alert warning" hidden></p><div id="manual-result" class="manual-result" aria-live="polite"></div>
           </div>
         </details>
       </section>
     </div>
-    <details class="card all-combinations"><summary>전체 대응 조합 비교 <span>90개 시나리오 상세 보기</span></summary><p class="small muted">생활 제한 점수, 목표시간과의 거리 순으로 표시합니다. 충족 여부는 반올림 전 값으로 판정합니다.</p><div class="table-scroll"><table><caption class="sr-only">전체 절수 대응 조합의 평가 결과</caption><thead><tr><th scope="col">샤워 감축</th><th scope="col">세탁 감축</th><th scope="col">청소 감축</th><th scope="col">조경 감축</th><th scope="col">사용량 L/day</th><th scope="col">절감량 L/day</th><th scope="col">유지시간</th><th scope="col">제한 점수</th><th scope="col">목표 충족</th></tr></thead><tbody id="combination-rows"></tbody></table></div></details>
-    <footer><strong>계산 기준</strong><p>지도에서 고른 건물의 바닥면적, 층수, 용도로 사용 인원을 구합니다. 계획 1일 급수량 = 인원 × 용도별 원단위이고, 저수조 용량 = 그 계획량의 5/10입니다. 인당 급수량은 계획량을 인원으로 나눈 값입니다.</p><p>원단위는 기숙사 200L, 주택 230~250L, 업무 60L, 학교 45~50L, 의료 350L입니다. 절수안은 화장실을 유지한 채 샤워·세탁·청소·조경을 조정해 단수 시간을 목표까지 늘리는 조합 중 생활 제한이 가장 작은 안입니다.</p><p>오늘 수위는 법령과 지도에 없으므로, 단수 계획 수량은 저수조 유효용량 전체를 씁니다.</p></footer>
+    <details class="card all-combinations"><summary>현재 조건의 대응 조합 비교 <span>허용한 조합 상세 보기</span></summary><p class="small muted">전체 90개 중 실행 조건에 맞는 조합만 표시합니다. 생활 제한 점수, 목표시간과의 거리 순으로 표시합니다. 충족 여부는 반올림 전 값으로 판정합니다.</p><div class="table-scroll"><table><caption class="sr-only">전체 절수 대응 조합의 평가 결과</caption><thead><tr><th scope="col">샤워 감축</th><th scope="col">세탁 감축</th><th scope="col">청소 감축</th><th scope="col">조경 감축</th><th scope="col">사용량 L/day</th><th scope="col">절감량 L/day</th><th scope="col">유지시간</th><th scope="col">제한 점수</th><th scope="col">목표 충족</th></tr></thead><tbody id="combination-rows"></tbody></table></div></details>
+    <footer><strong>계산 기준과 출처 · 검토일 2026-11-29</strong>
+<p>이 앱은 법정 저수조 용량이나 법령 적합성을 자동 판정하지 않습니다. 실제 도면·건축물대장·계량기 시스템과 연결되어 있지 않습니다.</p>
+<p>용도별 1인당 사용량, 면적당 인원, 세대당 2.3명, 층고 3.3m, 정보 누락 시 1층·800㎡, 저수조 비율 50%는 현재 시제품 가정입니다. 검증된 법정 원단위로 사용하지 마세요.</p>
+<p>용도별 사용 비율과 생활 제한 점수도 임시 기준입니다. 샤워 10%당 1점, 세탁 50%/100%에 2/4점, 청소 50%/100%에 1/2점, 조경 중단 1점입니다. 데이터 진단 임계값과 음용수 1인 3L/일 안내 역시 시제품 가정이며 법정 기준으로 확인하지 않았습니다.</p>
+<p><a href="https://www.openstreetmap.org/about" target="_blank" rel="noopener">지도 정보: OpenStreetMap ↗</a> · <a href="https://github.com/komoot/photon" target="_blank" rel="noopener">장소 검색: Photon ↗</a></p>
+<p><a href="https://www.law.go.kr/flDownload.do?bylClsCd=110201&amp;flSeq=162696319&amp;gubun=" target="_blank" rel="noopener">공식 참고: 수도법 시행규칙 별표 3의2 저수조 설치기준 ↗</a> — 구조·위생·수위 경보 등 설치 조건을 참고합니다. 이 문서를 하루 사용량의 50% 산식 근거로 사용하지 않습니다. 적용 시 최신 개정과 해당 건물 조건을 별도로 확인해야 합니다.</p>
+<strong>현재 시제품 산식</strong><p>지도 인원 태그를 우선 사용하고, 없으면 세대수 또는 지도 사각 범위의 면적·층수·용도로 인원을 추정합니다. 추정 하루 사용량 = 인원 × 용도별 임시 원단위이고, 저수조 용량 = 그 추정량의 50%입니다. 인당 급수량은 추정량을 인원으로 나눈 값입니다.</p><p>임시 원단위의 예는 기숙사 200L, 주택 230~250L, 업무 60L, 학교 45~50L, 의료 350L입니다. 절수안은 화장실을 유지한 채 샤워·세탁·청소·조경을 조정해 단수 시간을 목표까지 늘리는 조합 중 생활 제한이 가장 작은 안입니다.</p><p>현재 수위는 자동 측정하지 않습니다. 100% 충수 가정 또는 사용자 입력 수위로 담긴 물을 구한 뒤 잔량을 제외합니다. 용량이 추정값이면 결과도 추정값입니다.</p></footer>
   </main>
   <noscript>시뮬레이터를 사용하려면 브라우저의 JavaScript를 활성화하세요.</noscript>
 </body>
 </html>
+

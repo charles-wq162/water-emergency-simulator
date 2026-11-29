@@ -38,7 +38,7 @@ const USAGE_SETS = {
   ]
 };
 
-// lpcd는 옥내급수 설계 원단위(L/인·일)이고, 저수조는 계획 1일 급수량의 5/10입니다.
+// 아래 원단위·밀도·저수조 비율은 출처가 검증되지 않은 기존 MVP 가정입니다. 법정 기준이 아닙니다.
 const TANK_SHARE = 0.5;
 const PROFILES = {
   dormitory: { label: "기숙사·생활관", lpcd: 200, density: 16, usages: "residential" },
@@ -80,6 +80,7 @@ let currentRecommendation = null;
 
 let selectedBuilding = null;
 let standardDaily = true;
+let dailyProvenance = "초기 시연값 15,000L/day";
 let campusMap = null;
 let buildingLayer = null;
 let lookupToken = 0;
@@ -106,7 +107,7 @@ function profileFor(tags) {
 
 function readLevels(tags) {
   const raw = Number.parseFloat(tags["building:levels"]);
-  if (Number.isFinite(raw) && raw > 0) return { levels: raw, text: `지상 약 ${number(raw, 1)}층` };
+  if (Number.isFinite(raw) && raw > 0) return { levels: raw, text: `지도 등록 층수 ${number(raw, 1)}층 · 미검증` };
   const height = Number.parseFloat(String(tags.height || "").replace(/m$/i, ""));
   if (Number.isFinite(height) && height > 0) {
     const levels = Math.max(1, Math.round(height / 3.3));
@@ -167,13 +168,13 @@ function buildProfile(element) {
   const flats = Number.parseFloat(tags["building:flats"]);
   if (Number.isFinite(capacity) && capacity >= 1) {
     people = Math.round(capacity);
-    peopleSource = "OpenStreetMap capacity 태그";
+    peopleSource = "지도 capacity 태그를 인원으로 사용 · 단위·최신성 미검증";
   } else if (Number.isFinite(flats) && flats >= 1) {
     people = Math.max(1, Math.round(flats * 2.3));
-    peopleSource = `세대 ${number(flats, 0)} × 2.3명`;
+    peopleSource = `지도 세대수 ${number(flats, 0)} × 임시 2.3명/세대`;
   } else {
     people = Math.max(1, Math.round(gfa / spec.density));
-    peopleSource = `바닥면적 ${number(footprint, 0)}㎡ × ${number(levels.levels, 1)}층 ÷ ${spec.density}㎡/명`;
+    peopleSource = `지도 사각 범위 ${number(footprint, 0)}㎡ × ${number(levels.levels, 1)}층 ÷ ${spec.density}㎡/명`;
   }
   const sized = waterStandard(people, spec.lpcd);
   return {
@@ -181,7 +182,7 @@ function buildProfile(element) {
     use: spec.label,
     people,
     peopleSource,
-    areaText: `바닥 ${number(footprint, 0)}㎡ · 연면적 약 ${number(gfa, 0)}㎡`,
+    areaText: `지도 사각 범위 ${number(footprint, 0)}㎡ · 층수 곱 추정 면적 ${number(gfa, 0)}㎡ (공식 연면적 아님)`,
     floors: levels.text,
     litersPerPerson: spec.lpcd,
     tankFraction: TANK_SHARE,
@@ -191,11 +192,17 @@ function buildProfile(element) {
     usages: USAGE_SETS[spec.usages],
     coordinates: centroid(element.geometry),
     osmUrl: `https://www.openstreetmap.org/${element.type || "way"}/${element.id}`,
-    sourceLabel: "윤곽은 OpenStreetMap, 저수조는 설계기준",
-    note: `이 건물의 공개 도면에서 저수조 리터를 확인하지 못했습니다. 저수조 ${number(sized.tank, 0)}L는 계획 1일 급수량 ${number(sized.daily, 0)}L의 5/10입니다. 인당 하루 급수량은 ${spec.lpcd}L, 인당 저수량은 ${number(sized.perPersonTank)}L입니다.`,
+    sourceLabel: "지도 등록 정보 + 시제품 추정 · 실제 설비 미확인",
+    note: `이 앱은 실제 도면을 조회하지 않습니다. 저수조 ${number(sized.tank, 0)}L는 추정 하루 사용량 ${number(sized.daily, 0)}L의 50%입니다. 인당 하루 급수량은 ${spec.lpcd}L, 인당 저수량은 ${number(sized.perPersonTank)}L입니다.`,
     extra: tags.building && tags.building !== "yes" ? `OSM building=${tags.building}` : "OSM에 세부 용도 태그가 없어 일반 가정값을 사용했습니다.",
     links: [["OpenStreetMap", `https://www.openstreetmap.org/${element.type || "way"}/${element.id}`]]
   };
+}
+
+// 수위를 부피 비율로 보고 사용 불가능한 총잔량을 한 번만 뺍니다.
+function calculateAvailableWater(capacity, level, unusable) {
+  const stored = capacity * level / 100;
+  return { stored, storage: Math.max(0, stored - unusable) };
 }
 
 function getBuildingState() {
@@ -203,20 +210,31 @@ function getBuildingState() {
   const peopleOk = validNumberInput("people-input");
   const people = $("people-input").valueAsNumber;
   const isEstimate = $("capacity-mode").value === "estimate";
+  $("capacity-input").disabled = isEstimate;
   const sized = peopleOk ? waterStandard(people, selectedBuilding.litersPerPerson) : null;
   const estimateCapacity = sized ? sized.tank : NaN;
   const capacityValid = isEstimate ? peopleOk : validNumberInput("capacity-input");
   const capacity = isEstimate ? estimateCapacity : $("capacity-input").valueAsNumber;
-  const valid = peopleOk && capacityValid && capacity > 0;
+  const manualLevel = $("water-mode").value === "manual";
+  $("current-level").disabled = !manualLevel;
+  const levelOk = !manualLevel || validNumberInput("current-level");
+  const level = manualLevel ? $("current-level").valueAsNumber : 100;
+  const unusableOk = validNumberInput("unusable-volume");
+  const unusable = $("unusable-volume").valueAsNumber;
+  const valid = peopleOk && capacityValid && capacity > 0 && levelOk && unusableOk && unusable <= capacity;
+  const water = valid ? calculateAvailableWater(capacity, level, unusable) : null;
   return {
     ...selectedBuilding,
     people: peopleOk ? people : selectedBuilding.people,
     capacity,
-    level: 100,
+    level,
+    manualLevel,
+    unusable,
+    stored: water ? water.stored : null,
     valid,
     isEstimate,
     sized,
-    storage: valid ? capacity : null
+    storage: water ? water.storage : null
   };
 }
 
@@ -231,7 +249,11 @@ function drawGeometry(geometry) {
 }
 
 function applyProfile(profile, geometry) {
+  resetOperationalConstraints();
   selectedBuilding = profile;
+  $("water-mode").value = "full";
+  $("current-level").value = "60";
+  $("unusable-volume").value = "0";
   $("building-details").hidden = false;
   $("building-placeholder").hidden = true;
   $("reservoir-fields").disabled = false;
@@ -241,6 +263,7 @@ function applyProfile(profile, geometry) {
   const sized = waterStandard(profile.people, profile.litersPerPerson);
   $("capacity-input").value = String(sized.tank);
   const daily = sized.daily;
+  dailyProvenance = "시제품 추정: 인원 × 용도별 임시 원단위";
   $("daily").value = String(daily);
   $("recent-average").value = String(daily);
   drawGeometry(geometry);
@@ -347,7 +370,7 @@ function profileFromFeature(feature, lat, lon) {
       : [lat, lon],
     osmUrl: props.osm_id ? `https://www.openstreetmap.org/${osmType}/${props.osm_id}` : `https://www.openstreetmap.org/#map=18/${lat}/${lon}`,
     sourceLabel: "클릭 위치의 가장 가까운 장소",
-    note: `공개 도면의 저수조 용량은 없습니다. 저수조 ${number(sized.tank, 0)}L = 계획 1일 급수량 ${number(sized.daily, 0)}L × 5/10. 인당 하루 급수량 ${spec.lpcd}L, 인당 저수량 ${number(sized.perPersonTank)}L입니다. 층수를 모르면 1층으로 보아 인원이 작을 수 있습니다.`,
+    note: `실제 저수조 용량은 미확인입니다. 도면은 조회하지 않습니다. 저수조 ${number(sized.tank, 0)}L = 추정 하루 사용량 ${number(sized.daily, 0)}L × 50%. 인당 하루 급수량 ${spec.lpcd}L, 인당 저수량 ${number(sized.perPersonTank)}L입니다. 층수를 모르면 1층으로 보아 인원이 작을 수 있습니다.`,
     extra: props.city ? `${props.city}` : `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
     links: [["OpenStreetMap", props.osm_id ? `https://www.openstreetmap.org/${osmType}/${props.osm_id}` : `https://www.openstreetmap.org/#map=18/${lat}/${lon}`]],
     geometry
@@ -373,7 +396,7 @@ function fallbackProfile(lat, lon) {
     coordinates: [lat, lon],
     osmUrl: `https://www.openstreetmap.org/#map=18/${lat}/${lon}`,
     sourceLabel: "좌표만 선택됨",
-    note: "건물 도면을 찾지 못해 인원 50명에 같은 설계기준을 적용했습니다. 저수조는 계획 1일 급수량의 5/10이고, 인당 사용량은 그 급수량을 인원으로 나눈 값입니다.",
+    note: "도면 조회 없이 임시 인원 50명과 시제품 가정을 적용했습니다. 저수조는 추정 하루 사용량의 50%이고, 인당 사용량은 그 급수량을 인원으로 나눈 값입니다.",
     extra: `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
     links: [["이 위치의 지도", `https://www.openstreetmap.org/#map=18/${lat}/${lon}`]]
   };
@@ -417,15 +440,16 @@ function updateBuildingInfo() {
   $("selection-status").textContent = selectedBuilding
     ? `${selectedBuilding.name} · ${selectedBuilding.use} · 분석 인원 ${number(state.people || selectedBuilding.people, 0)}명`
     : "먼저 지도에서 건물을 선택하세요.";
-  $("capacity-badge").textContent = !selectedBuilding ? "건물 선택 대기" : state.isEstimate ? "설계기준 5/10" : "직접 입력";
+  $("capacity-badge").textContent = !selectedBuilding ? "건물 선택 대기" : state.isEstimate ? "시제품 추정" : "직접 입력";
   $("capacity-badge").className = `badge ${state.isEstimate ? "warning" : "blue"}`;
   if (selectedBuilding && state.isEstimate && state.sized && standardDaily) {
+    dailyProvenance = "시제품 추정: 인원 × 용도별 임시 원단위";
     $("daily").value = String(state.sized.daily);
     $("recent-average").value = String(state.sized.daily);
   }
   if (!selectedBuilding) {
     $("people-source").textContent = "";
-    $("capacity-provenance").textContent = "건물을 선택하면 계획 1일 급수량의 5/10을 저수조로 두고, 인당 사용량은 그 급수량을 인원으로 나눕니다.";
+    $("capacity-provenance").textContent = "건물을 선택하면 추정 하루 사용량의 50%을 저수조로 두고, 인당 사용량은 그 급수량을 인원으로 나눕니다.";
   } else {
     $("building-name").textContent = selectedBuilding.name;
     $("building-source").textContent = selectedBuilding.sourceLabel;
@@ -438,14 +462,14 @@ function updateBuildingInfo() {
     $("building-facts").innerHTML = [
       ["건물 용도", selectedBuilding.use],
       ["사용 인원", `${number(peopleCount, 0)}명`],
-      ["인원 근거", selectedBuilding.peopleSource],
+      ["인원 근거", peopleEdited ? "사용자 수정 · 실측 여부 미검증" : selectedBuilding.peopleSource],
       ["면적", selectedBuilding.areaText],
       ["규모", selectedBuilding.floors],
-      ["계획 1일 급수량", `${number(sized.daily, 0)} L`],
-      ["인당 하루 급수량", `${number(sized.perPersonDaily, 0)} L = 계획량 ÷ 인원`],
-      ["저수조", state.isEstimate ? `${tankText} · 계획량의 5/10` : `${tankText} · 직접 입력`],
+      ["추정 하루 사용량", `${number(sized.daily, 0)} L`],
+      ["인당 하루 급수량", `${number(sized.perPersonDaily, 0)} L = 추정량 ÷ 인원`],
+      ["저수조", state.isEstimate ? `${tankText} · 추정량의 50%` : `${tankText} · 직접 입력`],
       ["인당 저수량", `${number(perTank)} L = 저수조 ÷ 인원`],
-      ["도면 용량", selectedBuilding.drawingLiters ? `${number(selectedBuilding.drawingLiters, 0)} L` : "공개 도면에 리터 없음"],
+      ["도면 용량", selectedBuilding.drawingLiters ? `${number(selectedBuilding.drawingLiters, 0)} L` : "미확인 · 도면 조회 기능 없음"],
       ["기타", selectedBuilding.extra]
     ].map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("");
     $("building-note").textContent = selectedBuilding.note;
@@ -454,22 +478,41 @@ function updateBuildingInfo() {
       .join(" · ");
     const sizedNow = state.sized || waterStandard(state.people || selectedBuilding.people, selectedBuilding.litersPerPerson);
     $("capacity-provenance").textContent = state.isEstimate
-      ? `계획 1일 급수량 ${number(sizedNow.daily, 0)}L ÷ ${number(state.people || selectedBuilding.people, 0)}명 = 인당 ${number(sizedNow.perPersonDaily, 0)}L. 저수조 ${number(sizedNow.tank, 0)}L는 그 계획량의 5/10이고, 인당 저수량은 ${number(sizedNow.perPersonTank)}L입니다. 공개 도면에 적힌 저수조 용량이 아닙니다.`
-      : "직접 입력한 용량으로 계산합니다. 인당 저수량은 이 용량을 인원으로 나눈 값입니다.";
+      ? `추정 하루 사용량 ${number(sizedNow.daily, 0)}L ÷ ${number(state.people || selectedBuilding.people, 0)}명 = 인당 ${number(sizedNow.perPersonDaily, 0)}L. 저수조 ${number(sizedNow.tank, 0)}L는 그 추정량의 50%이고, 인당 저수량은 ${number(sizedNow.perPersonTank)}L입니다. 공개 도면에 적힌 저수조 용량이 아닙니다.`
+      : "사용자 입력 용량입니다. 앱이 도면·실측값을 검증한 것은 아닙니다.";
   }
+  $("level-input-wrap").hidden = $("water-mode").value !== "manual";
+  $("current-level").disabled = !selectedBuilding || $("water-mode").value !== "manual";
+  $("water-mode-note").textContent = $("water-mode").value === "manual"
+    ? "사용자 입력 수위 기준 · 센서 자동 측정이 아닙니다."
+    : "100% 충수 가정 · 실제 측정값이 아닙니다.";
   $("effective-storage").textContent = state.valid ? `${number(state.storage)} L` : "—";
   $("storage-formula").textContent = state.valid
-    ? `단수 계획 수량 ${number(state.storage)} L = 저수조 유효용량`
-    : "건물을 선택하면 저수조 유효용량으로 계산합니다.";
+    ? `${number(state.capacity)}L × ${number(state.level)}% = 담긴 물 ${number(state.stored)}L − 잔량 ${number(state.unusable)}L → 사용 가능 ${number(state.storage)}L (최소 0L)`
+    : "건물을 선택하고 용량·수위·잔량을 확인하세요.";
   $("reservoir-error").hidden = !selectedBuilding || state.valid;
-  $("reservoir-error").textContent = "인원은 1명 이상, 용량은 0.01L 이상으로 입력하세요.";
+  $("reservoir-error").textContent = "인원은 1명 이상, 용량은 0.01L 이상, 수위는 0~100%, 잔량은 0L 이상 전체 용량 이하로 입력하세요.";
   const source = !selectedBuilding
     ? "건물 선택 대기"
     : state.isEstimate
-      ? "선택한 건물의 인원과 용도로 구한 저수조입니다. 절수안은 이 용량으로 단수 시간을 늘리는 조합입니다."
+      ? "건물 정보로 추정한 저수조 용량입니다. 수위를 입력해도 사용 가능 저수량과 결과는 추정값입니다."
       : "사용자 직접 입력 용량 기반 계산입니다.";
-  $("analysis-capacity-source").textContent = source;
-  $("recommendation-capacity-source").textContent = source;
+  const waterSource = state.valid
+    ? ` ${state.manualLevel ? "사용자 입력 수위 " + number(state.level) + "%" : "100% 충수 가정"} · 잔량 ${number(state.unusable)}L${state.unusable === 0 ? " (미반영 가정)" : ""}.${state.storage === 0 ? " 사용 가능한 물이 없습니다." : ""}`
+    : "";
+  $("analysis-capacity-source").textContent = source + waterSource;
+  $("recommendation-capacity-source").textContent = source + waterSource;
+  // 각 입력의 출처를 별도로 표시해 수동 입력을 실측 확인으로 오해하지 않게 합니다.
+  const originRows = selectedBuilding ? [
+    ["건물 정보", selectedBuilding.sourceLabel + " · 공적 장부 아님"],
+    ["분석 인원", Number.isFinite(state.people) && state.people !== selectedBuilding.people ? "사용자 수정 · 미검증" : selectedBuilding.peopleSource],
+    ["저수조 용량", state.isEstimate ? "시제품 추정 · 인원 × 임시 원단위 × 50% (반올림)" : "사용자 입력 · 실제 자료 미검증"],
+    ["하루 사용량", dailyProvenance],
+    ["현재 수위", state.manualLevel ? "사용자 입력 · 자동 측정 아님" : "100% 충수 가정"],
+    ["사용 불가능한 잔량", state.unusable === 0 ? "0L · 미반영 가정" : "사용자 입력 · 실제 자료 미검증"],
+    ["법령 적용 판정", "미구현 · 건물별 적용 조건과 근거 확인 필요"]
+  ] : [["상태", "건물 선택 후 각 입력의 출처를 표시합니다."]];
+  $("input-provenance").innerHTML = originRows.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("");
 }
 
 function initializeMap() {
@@ -561,7 +604,7 @@ function updateDiagnosis() {
   };
   if (!getBuildingState().valid) {
     $("diagnosis-error").hidden = true;
-    $("diagnosis-result").innerHTML = '<div class="diagnosis-summary warning"><strong>진단 대기</strong><p>건물을 선택하면 저수조 유효용량으로 절수안을 계산합니다. 수위계 기록이 있을 때만 아래를 채우세요.</p></div>';
+    $("diagnosis-result").innerHTML = '<div class="diagnosis-summary warning"><strong>진단 대기</strong><p>건물을 선택하면 사용 가능 저수량으로 절수안을 계산합니다. 수위계 기록이 있을 때만 아래를 채우세요.</p></div>';
     hideNotes();
     return;
   }
@@ -570,7 +613,7 @@ function updateDiagnosis() {
   if (!filled) {
     for (const id of fields) $(id).setAttribute("aria-invalid", "false");
     $("diagnosis-error").hidden = true;
-    $("diagnosis-result").innerHTML = '<div class="diagnosis-summary"><strong>진단 생략</strong><p>수위계 기록이 없어 진단은 하지 않습니다. 절수 추천은 저수조 유효용량으로 계산합니다.</p></div>';
+    $("diagnosis-result").innerHTML = '<div class="diagnosis-summary"><strong>진단 생략</strong><p>수위계 기록이 없어 진단은 하지 않습니다. 절수 추천은 사용 가능 저수량으로 계산합니다.</p></div>';
     hideNotes();
     return;
   }
@@ -608,6 +651,17 @@ function updateDiagnosis() {
 
 function calculateDuration(storage, dailyUsage) {
   return storage / (dailyUsage / 24);
+}
+
+const OPERATION_KEYS = ["shower", "laundry", "cleaning", "landscaping"];
+
+function resetOperationalConstraints() {
+  for (const key of OPERATION_KEYS) $("allow-" + key).checked = true;
+}
+
+// 현장 입력 조건으로 후보만 거릅니다. 감축 효과와 제한 점수 계산은 그대로입니다.
+function isPlanAllowed(plan) {
+  return OPERATION_KEYS.every((key) => $("allow-" + key).checked || plan[key] === 0);
 }
 
 function generateCombinations() {
@@ -729,10 +783,10 @@ function updateCurrentStatus(input) {
   $("per-person").textContent = `${number(input.daily / input.people)} L/명`;
   $("required-volume").textContent = `${number(requiredVolume)} L`;
   $("tank-volume").textContent = `${number(input.storage)} L`;
-  $("tank-percent").textContent = "유효용량 기준";
+  $("tank-percent").textContent = `입력 수위 ${number(input.level)}%`;
   $("coverage-percent").textContent = `목표 대비 ${number(percent)}% 확보`;
-  $("water").style.height = "100%";
-  $("tank").setAttribute("aria-label", `단수 계획 수량 ${number(input.storage)}리터, 저수조 유효용량`);
+  $("water").style.height = `${input.level}%`;
+  $("tank").setAttribute("aria-label", `사용 가능 저수량 ${number(input.storage)}리터, 입력 수위 ${number(input.level)}퍼센트`);
   $("current-hours").textContent = hours(duration);
   $("hourly").textContent = `${number(input.daily / 24)} L/h`;
   $("target-hours").textContent = `${hours(input.target)}시간`;
@@ -745,7 +799,7 @@ function updateCurrentStatus(input) {
   $("current-alert").textContent = safe
     ? "현재 사용량으로 목표시간을 확보할 수 있습니다."
     : "현재 사용량으로는 목표시간 전에 물이 소진됩니다. 절수 대응이 필요합니다.";
-  $("usage-basis").textContent = `${input.name} · ${input.use} 기준 비율입니다.`;
+  $("usage-basis").textContent = `${input.name} · ${input.use} 시제품 가정 비율입니다. 실제 용도별 계량값이 아닙니다.`;
   $("usage-list").innerHTML = input.usages.map((usage) => `<div class="usage-row"><span class="dot"></span><span>${usage.name}</span><small>${Math.round(usage.ratio * 100)}%</small><strong>${number(input.daily * usage.ratio)} L</strong></div>`).join("");
 }
 
@@ -755,30 +809,54 @@ function actionLabel(key, reduction) {
   return `${reduction}% 감축`;
 }
 
+// 감축률은 물 사용량의 목표입니다. 밸브 개도율이나 실제 절감 보장값이 아닙니다.
+// 배관 도면이 없으므로 용도별 배관 분리 여부와 차단 위치는 판정하지 않습니다.
+function buildOperationalActions(plan) {
+  const actions = [{ name: "화장실", target: "감축 없음", operation: "이용을 유지하는 계획입니다. 실제 급수 가능 여부는 현장에서 확인하세요." }];
+  const operations = {
+    shower: ["샤워", "이용 시간 단축·분산 이용을 안내하고 사용량을 확인하세요. 시간 단축률이 물 절감률과 같다고 보장하지 않습니다."],
+    laundry: ["세탁", plan.laundry === 100 ? "공용 세탁기의 신규 이용을 일시 중단하도록 공지하세요. 진행 중인 작업은 담당자가 확인하세요." : "공용 세탁 예약·운영 횟수를 조정하고 실제 절감량을 확인하세요."],
+    cleaning: ["청소", "물청소 범위·횟수를 조정하되, 필수 위생 작업을 유지할 수 있는지 담당자가 확인하세요. 불가능하면 이 목표를 그대로 적용하지 마세요."],
+    landscaping: ["조경", "관수 일정을 일시 중단하는 운영안을 검토하세요. 전용 설비 여부는 담당자가 확인하세요."]
+  };
+  for (const [key, [name, operation]] of Object.entries(operations)) {
+    if (plan[key] > 0) actions.push({ name, target: `사용량 ${plan[key]}% 감축 목표`, operation });
+  }
+  return actions;
+}
+
+function renderOperationalGuide(recommendation) {
+  if (!recommendation) {
+    return '<section class="playbook"><h3>현장 실행 안내</h3><p class="small">목표를 충족하는 추천안이 없어 선택안별 실행 안내를 표시하지 않습니다. 최대 절수 계산도 현장 실행 가능성을 확인한 결과는 아닙니다.</p><p class="small">배관 분리 여부와 차단 위치는 미확인입니다. 추가 급수와 운영 조정은 시설관리 담당자와 검토하세요.</p></section>';
+  }
+  const rows = buildOperationalActions(recommendation.plan);
+  return `<section class="playbook"><h3>선택한 대응안 · 현장 실행 안내</h3><p class="small"><strong>배관 정보 미확인 · 자동 제어 없음</strong><br>감축률은 각 용도의 물 사용량 목표입니다. ‘샤워 20% 감축’은 밸브를 20% 잠그라는 뜻이 아닙니다.</p><ul>${rows.map((row) => `<li><strong>${escapeHtml(row.name)} · ${escapeHtml(row.target)}</strong><br>${escapeHtml(row.operation)}</li>`).join("")}</ul><details><summary>설비 조작 전 확인할 사항</summary><ol><li>용도별 배관 분리 여부와 밸브 위치를 실제 도면·현장에서 확인하세요. 이 앱은 ‘어느 밸브 하나를 잠그면 되는지’를 판단하지 않습니다.</li><li>공용 급수·화장실·소방 등 다른 설비에 미치는 영향과 조작 권한을 시설관리 담당자가 확인한 뒤 조작 여부를 결정하세요.</li><li>운영 조치 후 수위와 사용량을 다시 확인하고 분석값을 갱신하세요. 현재 예상 유지시간은 목표 감축률을 달성한다는 가정입니다.</li></ol></details></section>`;
+}
+
 function renderOutagePlan(input, evaluations, recommendation) {
   // 카드에서 선택한 대응안을 그대로 사용합니다. 여기서 최소 제한안을 다시 고르지 않습니다.
   const longest = evaluations.reduce((best, item) => (item.duration > best.duration ? item : best));
   const drinking = input.people * 3 * (input.target / 24);
   const lines = [
     `${input.name} (${input.use}) ${number(input.people, 0)}명 기준입니다. 남은 물 ${number(input.storage)}L로 목표는 ${hours(input.target)}시간입니다.`,
-    `음용수는 1인 3L/일로 따로 확보하세요. 목표 시간 동안 약 ${number(drinking)}L가 필요합니다.`,
-    "화장실은 모든 대응안에서 정상 유지합니다. 누수와 변기 물탱크부터 확인하세요."
+    `음용수 안내는 시제품 가정인 1인 3L/일로 계산합니다. 현장 필요량은 별도로 확인하세요. 목표 시간 동안 약 ${number(drinking)}L가 필요합니다.`,
+    "계산에서는 화장실 사용량을 줄이지 않습니다. 실제 급수 유지 여부와 누수는 현장에서 확인해야 합니다."
   ];
   if (!recommendation) {
     const shortageHours = input.target - longest.duration;
     const refill = shortageHours * (longest.dailyUsage / 24);
-    lines.push(`샤워 40% 감축, 세탁·청소 중단, 조경 중단을 해도 ${hours(longest.duration)}시간입니다. 외부에서 약 ${number(refill)}L를 보충하거나 목표시간을 줄이세요.`);
-    lines.push("즉시 공지: 세탁기와 조경 급수를 끄고, 샤워 시간을 줄이며, 청소는 마른걸레로 바꿉니다.");
+    lines.push(`현재 허용한 조합에서 최대 절수를 해도 ${hours(longest.duration)}시간입니다. 목표까지 계산상 약 ${number(refill)}L의 추가 물이 필요합니다.`);
+    lines.push("최대 절수 조합도 현장 운영 가능성을 확인해야 합니다. 추가 급수 확보와 필수 위생 유지 방안을 담당자와 검토하세요.");
   } else if (recommendation.score === 0) {
-    lines.push("선택한 대응안은 추가 생활 제한 없이 목표시간을 충족합니다. 수위만 주기적으로 확인하고, 새는 곳만 막으면 됩니다.");
+    lines.push("계산상 추가 생활 제한 없이 목표시간을 충족합니다. 실제 수위와 사용량을 주기적으로 확인하세요.");
   } else {
     const actions = input.usages
       .filter((usage) => recommendation.plan[usage.key] > 0)
       .map((usage) => `${usage.name} ${actionLabel(usage.key, recommendation.plan[usage.key])}`);
     lines.push(`선택한 대응안: ${actions.join(", ")}. 적용 후 약 ${hours(recommendation.duration)}시간 유지됩니다.`);
-    lines.push(`공지 예: ${input.name} 단수 대응으로 ${actions.join(", ")}를 적용합니다. 화장실은 계속 이용할 수 있습니다.`);
+    lines.push(`담당자 확인 후 사용할 공지 초안: ${input.name} 단수 대응으로 ${actions.join(", ")}를 목표로 운영을 조정합니다. 화장실 이용은 유지하는 계획입니다.`);
   }
-  $("outage-plan").innerHTML = `<section class="playbook"><h3>단수 시 대응</h3><ol>${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ol></section>`;
+  $("outage-plan").innerHTML = `<section class="playbook"><h3>단수 시 대응</h3><ol>${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ol></section>` + renderOperationalGuide(recommendation);
 }
 
 function updateRecommendation(evaluations, input) {
@@ -790,9 +868,15 @@ function updateRecommendation(evaluations, input) {
   renderOutagePlan(input, evaluations, currentRecommendation);
 
   if (!alternatives.length) {
-    const bestDuration = Math.max(...evaluations.map((item) => item.duration));
+    const bestAllowed = [...evaluations].sort((a, b) => b.duration - a.duration || a.score - b.score)[0];
+    const bestDuration = bestAllowed.duration;
     const shortageHours = Math.max(0, input.target - bestDuration);
-    $("recommendation").innerHTML = `<div class="recommendation-card unavailable"><h3>목표를 충족하는 조합이 없습니다</h3><p>허용된 최대 절수를 적용해도 <strong>${hours(bestDuration)}시간</strong> 유지할 수 있습니다.</p><p class="small">목표까지 ${hours(shortageHours)}시간 부족합니다. 추가 급수를 확보하거나 목표시간을 조정하세요.</p></div>`;
+    const requiredSaving = Math.max(0, (1 - input.storage / (input.daily / 24 * input.target)) * 100);
+    const possibleSaving = bestAllowed.saved / input.daily * 100;
+    const extraWater = Math.max(0, bestAllowed.dailyUsage / 24 * input.target - input.storage);
+    const actions = input.usages.map((usage) => `<div><dt>${escapeHtml(usage.name)}</dt><dd>${escapeHtml(actionLabel(usage.key, bestAllowed.plan[usage.key]))}</dd></div>`).join("");
+    // 목표 미달안은 추천으로 선택하지 않고, 부족한 이유와 가능한 최선의 결과만 설명합니다.
+    $("recommendation").innerHTML = `<div class="recommendation-card unavailable"><h3>현재 조건으로는 목표시간에 도달하지 못합니다</h3><p>목표에 필요한 사용량 감축은 <strong>${number(requiredSaving, 2)}%</strong>, 허용한 조합의 최대 감축은 <strong>${number(possibleSaving, 2)}%</strong>입니다.</p><p>현재 사용량 유지 시 ${hours(calculateDuration(input.storage, input.daily))}시간 → 허용 범위에서 최대 절수 시 <strong>${hours(bestDuration)}시간</strong></p><p class="small">목표 ${hours(input.target)}시간까지 ${hours(shortageHours)}시간 부족합니다. 최대 절수와 함께 약 ${number(extraWater)}L의 추가 물이 필요하다는 계산입니다. 실제 확보 가능 여부는 별도 확인하세요.</p><details><summary>허용 범위의 최대 절수안 보기 · 목표 미달</summary><dl class="action-list">${actions}</dl><p class="small">달성 가능한 최선의 계산 결과이며, 목표를 충족하는 추천안은 아닙니다.</p></details><p class="small">추정 용량·수위·하루 사용량을 확인하세요. 목표시간이나 허용 조건을 바꿀 때는 실제 운영 조건에 맞게 조정하세요.</p></div>`;
     return;
   }
 
@@ -827,6 +911,7 @@ function updateRecommendation(evaluations, input) {
 }
 
 function updateManualScenario() {
+  $("manual-constraint-note").hidden = true;
   $("shower-value").textContent = `${$("shower").value}%`;
   $("landscaping-label").textContent = $("landscaping").checked ? "ON · 정상 유지" : "OFF · 중단";
   if (!currentInput) {
@@ -841,6 +926,8 @@ function updateManualScenario() {
     landscaping: $("landscaping").checked ? 0 : 100
   };
   const result = evaluateCombination(plan, currentInput);
+  $("manual-constraint-note").hidden = isPlanAllowed(plan);
+  $("manual-constraint-note").textContent = "이 수동 시나리오는 위에서 허용하지 않은 감축을 포함합니다. 계산 비교용이며 현재 조건의 자동 추천 대상은 아닙니다.";
   const gap = result.duration - currentInput.target;
   $("manual-result").innerHTML = `<div><span>수동 설정 예상 유지시간</span><strong>${hours(result.duration)}시간</strong></div><div class="${result.meetsTarget ? "success-text" : "warning-text"}"><span>${result.meetsTarget ? "✓ 목표 충족" : "! 목표 미달"}</span><span>${gap >= 0 ? "여유" : "부족"} ${hours(Math.abs(gap))}시간 · ${result.score}점</span></div><p>하루 사용량 ${number(result.dailyUsage)} L · 절감량 ${number(result.saved)} L</p>`;
 }
@@ -852,9 +939,16 @@ function updateCombinationTable(evaluations, input) {
 function updateWaterLevelChart(input, currentRecommendation) {
   const ctx = document.getElementById("waterLevelChart");
   if (!ctx) return;
+  // 외부 그래프 파일 로딩 실패가 분석·수동 비교까지 중단시키지 않게 합니다.
+  const chartAvailable = typeof Chart !== "undefined";
+  $("chart-unavailable").hidden = chartAvailable;
+  ctx.hidden = !chartAvailable;
+  if (!chartAvailable) return;
 
   const maxHours = Math.max(input.target, currentRecommendation ? currentRecommendation.duration : input.target, 24);
-  const step = maxHours > 48 ? 4 : (maxHours > 24 ? 2 : 1);
+  const baseStep = maxHours > 48 ? 4 : (maxHours > 24 ? 2 : 1);
+  // 큰 용량·작은 사용량을 입력해도 그래프는 최대 201개 점만 생성합니다.
+  const pointCount = Math.min(200, Math.ceil(maxHours / baseStep));
   const labels = [];
   const normalData = [];
   const recommendedData = [];
@@ -863,14 +957,15 @@ function updateWaterLevelChart(input, currentRecommendation) {
   const recommendedDailyUsage = currentRecommendation ? currentRecommendation.dailyUsage : input.daily;
   const recommendedHourlyUsage = recommendedDailyUsage / 24;
 
-  for (let h = 0; h <= maxHours; h += step) {
-    labels.push(`${h}시간`);
+  for (let index = 0; index <= pointCount; index += 1) {
+    const h = maxHours * index / pointCount;
+    labels.push(`${hours(h)}시간`);
 
     const normalVol = input.storage - (normalHourlyUsage * h);
-    normalData.push(Math.max(0, (normalVol / input.storage) * 100));
+    normalData.push(input.storage > 0 ? Math.max(0, (normalVol / input.storage) * 100) : 0);
 
     const recVol = input.storage - (recommendedHourlyUsage * h);
-    recommendedData.push(Math.max(0, (recVol / input.storage) * 100));
+    recommendedData.push(input.storage > 0 ? Math.max(0, (recVol / input.storage) * 100) : 0);
   }
 
   if (waterChart) {
@@ -892,7 +987,7 @@ function updateWaterLevelChart(input, currentRecommendation) {
           fill: false
         },
         {
-          label: "절수 추천안 적용 후",
+          label: currentRecommendation ? "선택한 절수안 적용 후" : "추천안 없음 · 기존 사용 기준",
           data: recommendedData,
           borderColor: "#17805e",
           backgroundColor: "#17805e15",
@@ -913,7 +1008,7 @@ function updateWaterLevelChart(input, currentRecommendation) {
         tooltip: {
           callbacks: {
             label: function(context) {
-              return `${context.dataset.label}: 잔여 수위 약 ${context.raw.toFixed(1)}%`;
+              return `${context.dataset.label}: 사용 가능 물의 잔여율 약 ${context.raw.toFixed(1)}%`;
             }
           }
         }
@@ -922,7 +1017,7 @@ function updateWaterLevelChart(input, currentRecommendation) {
         y: {
           min: 0,
           max: 100,
-          title: { display: true, text: "저수조 잔여 수위 (%)" },
+          title: { display: true, text: "시작 사용 가능 저수량 대비 잔여율 (%)" },
           ticks: { callback: (value) => value + "%" }
         },
         x: {
@@ -934,6 +1029,9 @@ function updateWaterLevelChart(input, currentRecommendation) {
 }
 
 function updateScreen() {
+  const allPlans = generateCombinations();
+  const allowedPlans = allPlans.filter(isPlanAllowed);
+  $("constraint-summary").textContent = `전체 ${allPlans.length}개 중 ${allowedPlans.length}개 비교 · ${allPlans.length - allowedPlans.length}개 제외`;
   updateBuildingInfo();
   updateDiagnosis();
   currentInput = readInputs();
@@ -956,7 +1054,7 @@ function updateScreen() {
       waterChart = null;
     }
   } else {
-    const evaluations = generateCombinations().map((plan) => evaluateCombination(plan, currentInput));
+    const evaluations = allowedPlans.map((plan) => evaluateCombination(plan, currentInput));
     updateCurrentStatus(currentInput);
     updateRecommendation(evaluations, currentInput);
     updateCombinationTable(evaluations, currentInput);
@@ -1013,7 +1111,8 @@ $("place-search").addEventListener("submit", async (event) => {
     writeMapStatus("주소 검색에 실패했습니다. 지도를 직접 이동해 건물을 클릭하세요.", true);
   }
 });
-$("daily").addEventListener("input", () => { standardDaily = false; });
+$("daily").addEventListener("input", () => { standardDaily = false; dailyProvenance = "사용자 입력 · 계량 기록 여부 미검증"; });
+for (const key of OPERATION_KEYS) $("allow-" + key).addEventListener("change", updateScreen);
 $("people-input").addEventListener("input", () => { standardDaily = true; });
 for (const eventName of ["input", "change"]) {
   $("situation-form").addEventListener(eventName, updateScreen);
@@ -1031,8 +1130,10 @@ $("apply-recommendation").addEventListener("click", () => {
   updateManualScenario();
 });
 $("reset").addEventListener("click", () => {
+  resetOperationalConstraints();
   lookupToken += 1;
   standardDaily = true;
+  dailyProvenance = "초기 시연값 15,000L/day";
   $("situation-form").reset();
   $("diagnosis-form").reset();
   for (const key of ["shower", "laundry", "cleaning"]) $(key).value = "0";
@@ -1052,3 +1153,4 @@ $("reset").addEventListener("click", () => {
 });
 updateScreen();
 loadMapLibrary();
+
